@@ -106,25 +106,80 @@
         }, 4000);
     }
 
-    async function sendDiscordLog(title, description, isError = false, webhookUrl = DISCORD_WEBHOOK_URL) {
-        if (!webhookUrl) return;
+    function getAccountColor(accountHint = '') {
+        const seed = String(accountHint || document.cookie || 'default');
+        let hash = 0;
+        for (let i = 0; i < seed.length; i++) {
+            hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
+        }
+        // Keep color vibrant and distinct per account
+        const r = 64 + (Math.abs(hash) % 160);
+        const g = 64 + (Math.abs(hash >> 8) % 160);
+        const b = 64 + (Math.abs(hash >> 16) % 160);
+        return (r << 16) | (g << 8) | b;
+    }
+
+    async function deleteWebhookMessage(webhookUrl, messageId) {
+        if (!webhookUrl || !messageId) return;
         try {
-            await fetch(webhookUrl, {
+            await fetch(`${webhookUrl}/messages/${messageId}`, { method: 'DELETE' });
+        } catch (err) {
+            console.warn('[Skycastle Auto Renew] Failed to delete webhook message:', err);
+        }
+    }
+
+    async function sendDiscordLog(title, description, isError = false, webhookUrl = DISCORD_WEBHOOK_URL, options = {}) {
+        if (!webhookUrl) return null;
+        const { replaceKey = null, autoDeleteMs = 0, accountHint = '' } = options;
+
+        if (replaceKey) {
+            const prevId = localStorage.getItem(`skycastle_webhook_msg_${replaceKey}`);
+            if (prevId) {
+                await deleteWebhookMessage(webhookUrl, prevId);
+                localStorage.removeItem(`skycastle_webhook_msg_${replaceKey}`);
+            }
+        }
+
+        const unixNow = Math.floor(Date.now() / 1000);
+        const color = isError ? 0xdc2626 : getAccountColor(accountHint);
+
+        try {
+            const res = await fetch(`${webhookUrl}?wait=true`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     embeds: [
                         {
                             title,
-                            description,
-                            color: isError ? 0xdc2626 : 0x16a34a,
+                            description: `${description}\n**Time:** <t:${unixNow}:F> (<t:${unixNow}:R>)`,
+                            color,
                             timestamp: new Date().toISOString(),
                         },
                     ],
                 }),
             });
+
+            if (!res.ok) return null;
+            const msg = await res.json().catch(() => null);
+            const messageId = msg?.id;
+
+            if (messageId && replaceKey) {
+                localStorage.setItem(`skycastle_webhook_msg_${replaceKey}`, messageId);
+            }
+
+            if (messageId && autoDeleteMs > 0) {
+                setTimeout(() => {
+                    deleteWebhookMessage(webhookUrl, messageId);
+                    if (replaceKey) {
+                        localStorage.removeItem(`skycastle_webhook_msg_${replaceKey}`);
+                    }
+                }, autoDeleteMs);
+            }
+
+            return messageId || null;
         } catch (err) {
             console.warn('[Skycastle Auto Renew] Failed to send Discord webhook:', err);
+            return null;
         }
     }
 
@@ -258,7 +313,17 @@
                 `**Require Claim:** ${d.require_claim ? 'Yes' : 'No'} | **Captcha:** ${d.require_captcha ? 'Yes' : 'No'}`,
             ].join('\n');
 
-            await sendDiscordLog('Skycastle AFK Status', summary, false, AFK_WEBHOOK_URL);
+            await sendDiscordLog(
+                'Skycastle AFK Status',
+                summary,
+                false,
+                AFK_WEBHOOK_URL,
+                {
+                    replaceKey: 'afk_status',
+                    autoDeleteMs: 15000,
+                    accountHint: d.user_id ?? d.last_seen_afk ?? '',
+                }
+            );
         } catch (err) {
             console.warn('[Skycastle Auto Renew] AFK status sniff error:', err);
             await sendDiscordLog(
