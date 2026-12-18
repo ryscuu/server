@@ -148,21 +148,12 @@
             const ids = await fetchRenewalIds();
             if (ids.length === 0) {
                 console.log('[Skycastle Auto Renew] No server renewal IDs found.');
-                alert('Skycastle Auto Renew: No server renewal IDs found.');
+                showToast('No server renewal IDs found', true);
                 return;
             }
 
-            const results = [];
             for (const id of ids) {
-                const res = await renewServerById(id, force);
-                if (res) results.push(res);
-            }
-
-            if (results.length > 0) {
-                const summary = results
-                    .map((r) => (r.ok ? `Server #${r.id}: Renewed (OK)` : `Server #${r.id}: Failed (${r.status})`))
-                    .join('\n');
-                alert(`Skycastle Auto Renew\n\n${summary}`);
+                await renewServerById(id, force);
             }
         } catch (err) {
             console.error('[Skycastle Auto Renew] Error:', err);
@@ -172,7 +163,6 @@
                 `An error occurred while renewing:\n\`\`\`\n${err?.message || String(err)}\n\`\`\``,
                 true
             );
-            alert(`Skycastle Auto Renew Error:\n${err.message || err}`);
         }
     }
 
