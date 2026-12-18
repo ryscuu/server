@@ -42,7 +42,8 @@
     // --- Configuration ---
     const RENEWALS_API = 'https://panel.skycastle.us/api/user/billingresourcesnewservers/renewals';
     const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1581238476156960858/flJgo4IK2T4x2QdOofrjKtmj1C74m13J1zOF5dmrkHa0ku4UTu2f6g3I-DLbzUY2r-m4';
-    const RENEW_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour interval if tab stays open
+    const RENEW_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24-hour renewal schedule
+    const CHECK_INTERVAL_MS = 60 * 60 * 1000; // Check every hour while tab stays open
     const STORAGE_PREFIX = 'skycastle_last_renew_';
 
     function showToast(message, isError = false) {
@@ -194,7 +195,7 @@
         }
     }
 
-    // Automatically fire whenever the website is visited, then repeat hourly if kept open
-    renewAllServers(true);
-    setInterval(() => renewAllServers(true), RENEW_COOLDOWN_MS);
+    // Check 24-hour schedule on load, then check hourly while the tab stays open
+    renewAllServers(false);
+    setInterval(() => renewAllServers(false), CHECK_INTERVAL_MS);
 })();
