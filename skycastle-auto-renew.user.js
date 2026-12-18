@@ -335,11 +335,35 @@
         }
     }
 
+    function hookAfkStartTrigger() {
+        const AFK_START_PATH = '/api/user/billingafk/start';
+
+        const origFetch = window.fetch;
+        window.fetch = async function (...args) {
+            const response = await origFetch.apply(this, args);
+            try {
+                const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
+                if (url.includes(AFK_START_PATH)) {
+                    sniffAfkStatus();
+                }
+            } catch (_) {}
+            return response;
+        };
+
+        const origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+            if (typeof url === 'string' && url.includes(AFK_START_PATH)) {
+                this.addEventListener('loadend', () => sniffAfkStatus(), { once: true });
+            }
+            return origOpen.call(this, method, url, ...rest);
+        };
+    }
+
+    hookAfkStartTrigger();
+
     // Check 24-hour schedule on load, then check hourly while the tab stays open
     renewAllServers(false);
-    sniffAfkStatus();
     setInterval(() => {
         renewAllServers(false);
-        sniffAfkStatus();
     }, CHECK_INTERVAL_MS);
 })();
