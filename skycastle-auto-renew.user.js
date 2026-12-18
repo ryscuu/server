@@ -11,6 +11,34 @@
 (function () {
     'use strict';
 
+    // --- Always Active / Always Visible ---
+    function keepTabAlwaysActive() {
+        try {
+            Object.defineProperty(document, 'visibilityState', {
+                get: () => 'visible',
+                configurable: true,
+            });
+            Object.defineProperty(document, 'hidden', {
+                get: () => false,
+                configurable: true,
+            });
+            document.hasFocus = () => true;
+
+            const blockEvent = (e) => {
+                e.stopImmediatePropagation();
+            };
+
+            document.addEventListener('visibilitychange', blockEvent, true);
+            window.addEventListener('visibilitychange', blockEvent, true);
+            window.addEventListener('blur', blockEvent, true);
+            document.addEventListener('blur', blockEvent, true);
+        } catch (err) {
+            console.warn('[Skycastle Auto Renew] Could not override visibility:', err);
+        }
+    }
+
+    keepTabAlwaysActive();
+
     // --- Configuration ---
     const RENEWALS_API = 'https://panel.skycastle.us/api/user/billingresourcesnewservers/renewals';
     const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1581238476156960858/flJgo4IK2T4x2QdOofrjKtmj1C74m13J1zOF5dmrkHa0ku4UTu2f6g3I-DLbzUY2r-m4';
