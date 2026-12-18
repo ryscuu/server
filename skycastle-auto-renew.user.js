@@ -68,7 +68,9 @@
 
     // --- Configuration ---
     const RENEWALS_API = 'https://panel.skycastle.us/api/user/billingresourcesnewservers/renewals';
+    const AFK_STATUS_API = 'https://panel.skycastle.us/api/user/billingafk/status';
     const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1581238476156960858/flJgo4IK2T4x2QdOofrjKtmj1C74m13J1zOF5dmrkHa0ku4UTu2f6g3I-DLbzUY2r-m4';
+    const AFK_WEBHOOK_URL = 'https://discord.com/api/webhooks/1583421386418815018/CbNNbB9geJMp-cOryol0BeBm9_Q5RzCCaQEPeRWrqK18SG4F6oOn-ZoOyuJZi-7WWnbx';
     const RENEW_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24-hour renewal schedule
     const CHECK_INTERVAL_MS = 60 * 60 * 1000; // Check every hour while tab stays open
     const STORAGE_PREFIX = 'skycastle_last_renew_';
@@ -104,10 +106,10 @@
         }, 4000);
     }
 
-    async function sendDiscordLog(title, description, isError = false) {
-        if (!DISCORD_WEBHOOK_URL) return;
+    async function sendDiscordLog(title, description, isError = false, webhookUrl = DISCORD_WEBHOOK_URL) {
+        if (!webhookUrl) return;
         try {
-            await fetch(DISCORD_WEBHOOK_URL, {
+            await fetch(webhookUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -222,7 +224,57 @@
         }
     }
 
+    async function sniffAfkStatus() {
+        try {
+            const response = await fetch(AFK_STATUS_API, {
+                method: 'GET',
+                credentials: 'include',
+                headers: { 'Accept': 'application/json' },
+            });
+
+            if (!response.ok) {
+                await sendDiscordLog(
+                    'Skycastle AFK Status Failed',
+                    `Failed to fetch AFK status (HTTP **${response.status}**).`,
+                    true,
+                    AFK_WEBHOOK_URL
+                );
+                return;
+            }
+
+            const payload = await response.json();
+            const d = payload?.data || {};
+            const credits = d.user_credits_formatted ?? d.user_credits ?? 'N/A';
+            const earnedToday = d.daily_usage?.credits_earned_today ?? 0;
+            const maxCredits = d.daily_limits?.max_credits_per_day ?? d.max_credits_per_day ?? 'N/A';
+            const sessionsToday = d.daily_usage?.sessions_today ?? 0;
+            const maxSessions = d.daily_limits?.max_sessions_per_day ?? d.max_sessions_per_day ?? 'N/A';
+
+            const summary = [
+                `**Credits:** ${credits}`,
+                `**Session Active:** ${d.session_active ? 'Yes' : 'No'}`,
+                `**Minutes AFK:** ${d.minutes_afk ?? 0}`,
+                `**Today:** ${earnedToday}/${maxCredits} credits (${sessionsToday}/${maxSessions} sessions)`,
+                `**Require Claim:** ${d.require_claim ? 'Yes' : 'No'} | **Captcha:** ${d.require_captcha ? 'Yes' : 'No'}`,
+            ].join('\n');
+
+            await sendDiscordLog('Skycastle AFK Status', summary, false, AFK_WEBHOOK_URL);
+        } catch (err) {
+            console.warn('[Skycastle Auto Renew] AFK status sniff error:', err);
+            await sendDiscordLog(
+                'Skycastle AFK Status Error',
+                `\`\`\`\n${err?.message || String(err)}\n\`\`\``,
+                true,
+                AFK_WEBHOOK_URL
+            );
+        }
+    }
+
     // Check 24-hour schedule on load, then check hourly while the tab stays open
     renewAllServers(false);
-    setInterval(() => renewAllServers(false), CHECK_INTERVAL_MS);
+    sniffAfkStatus();
+    setInterval(() => {
+        renewAllServers(false);
+        sniffAfkStatus();
+    }, CHECK_INTERVAL_MS);
 })();
