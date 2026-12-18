@@ -39,6 +39,33 @@
 
     keepTabAlwaysActive();
 
+    // --- Sniff /api/user/billingafk/start ---
+    const AFK_START_PATH = '/api/user/billingafk/start';
+    const originalFetch = window.fetch.bind(window);
+
+    window.fetch = async function (...args) {
+        const response = await originalFetch(...args);
+        try {
+            const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
+            if (reqUrl.includes(AFK_START_PATH)) {
+                const cloned = response.clone();
+                const data = await cloned.json().catch(() => null);
+                const startedAt = data?.data?.session_started_at || Math.floor(Date.now() / 1000);
+                const msg = data?.message || (response.ok ? 'AFK session started' : `HTTP ${response.status}`);
+                const active = data?.data?.session_active ?? response.ok;
+
+                sendDiscordLog(
+                    'Skycastle AFK Session',
+                    `${msg}\n**Active:** ${active}\n**Started At:** <t:${startedAt}:F> (<t:${startedAt}:R>)`,
+                    !response.ok
+                );
+            }
+        } catch (err) {
+            console.warn('[Skycastle Auto Renew] AFK sniff error:', err);
+        }
+        return response;
+    };
+
     // --- Configuration ---
     const RENEWALS_API = 'https://panel.skycastle.us/api/user/billingresourcesnewservers/renewals';
     const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1581238476156960858/flJgo4IK2T4x2QdOofrjKtmj1C74m13J1zOF5dmrkHa0ku4UTu2f6g3I-DLbzUY2r-m4';
