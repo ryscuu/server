@@ -1,0 +1,182 @@
+// ==UserScript==
+// @name         Skycastle Auto Renew
+// @namespace    https://panel.skycastle.us/
+// @version      1.0.0
+// @description  Automatically renews your Skycastle server using your active session cookies in Hermit Lite Apps.
+// @match        https://panel.skycastle.us/*
+// @grant        none
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    // --- Configuration ---
+    const RENEWALS_API = 'https://panel.skycastle.us/api/user/billingresourcesnewservers/renewals';
+    const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1581238476156960858/flJgo4IK2T4x2QdOofrjKtmj1C74m13J1zOF5dmrkHa0ku4UTu2f6g3I-DLbzUY2r-m4';
+    const RENEW_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour interval if tab stays open
+    const STORAGE_PREFIX = 'skycastle_last_renew_';
+
+    function showToast(message, isError = false) {
+        const existing = document.getElementById('skycastle-renew-toast');
+        if (existing) existing.remove();
+
+        const toast = document.createElement('div');
+        toast.id = 'skycastle-renew-toast';
+        toast.textContent = message;
+        Object.assign(toast.style, {
+            position: 'fixed',
+            bottom: '16px',
+            right: '16px',
+            zIndex: '999999',
+            padding: '10px 14px',
+            borderRadius: '8px',
+            fontSize: '13px',
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+            color: '#fff',
+            backgroundColor: isError ? '#dc2626' : '#16a34a',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
+            opacity: '0.95',
+            transition: 'opacity 0.3s ease',
+            pointerEvents: 'none',
+        });
+
+        document.body.appendChild(toast);
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            setTimeout(() => toast.remove(), 300);
+        }, 4000);
+    }
+
+    async function sendDiscordLog(title, description, isError = false) {
+        if (!DISCORD_WEBHOOK_URL) return;
+        try {
+            await fetch(DISCORD_WEBHOOK_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    embeds: [
+                        {
+                            title,
+                            description,
+                            color: isError ? 0xdc2626 : 0x16a34a,
+                            timestamp: new Date().toISOString(),
+                        },
+                    ],
+                }),
+            });
+        } catch (err) {
+            console.warn('[Skycastle Auto Renew] Failed to send Discord webhook:', err);
+        }
+    }
+
+    async function fetchRenewalIds() {
+        const response = await fetch(RENEWALS_API, {
+            method: 'GET',
+            credentials: 'include',
+            headers: {
+                'Accept': 'application/json',
+            },
+        });
+
+        if (!response.ok) {
+            throw new Error(`Failed to fetch renewals (${response.status})`);
+        }
+
+        const payload = await response.json();
+        const list =
+            payload?.data?.renewals ??
+            payload?.renewals ??
+            (Array.isArray(payload?.data) ? payload.data : null) ??
+            (Array.isArray(payload) ? payload : []);
+
+        return list
+            .map((item) => item?.id)
+            .filter((id) => id !== undefined && id !== null && id !== '');
+    }
+
+    async function renewServerById(serverId, force = false) {
+        const now = Date.now();
+        const storageKey = `${STORAGE_PREFIX}${serverId}`;
+        const lastRenew = parseInt(localStorage.getItem(storageKey) || '0', 10);
+
+        if (!force && now - lastRenew < RENEW_COOLDOWN_MS) {
+            const minsLeft = Math.ceil((RENEW_COOLDOWN_MS - (now - lastRenew)) / 60000);
+            console.log(`[Skycastle Auto Renew] #${serverId} cooldown active (${minsLeft}m remaining).`);
+            return;
+        }
+
+        const response = await fetch(`${RENEWALS_API}/${serverId}`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+            },
+            body: '{}',
+        });
+
+        if (response.ok) {
+            localStorage.setItem(storageKey, String(Date.now()));
+            console.log(`[Skycastle Auto Renew] Server #${serverId} renewed successfully.`);
+            showToast(`Server #${serverId} renewed`);
+            await sendDiscordLog(
+                'Skycastle Server Renewed',
+                `Server **#${serverId}** was renewed successfully (HTTP ${response.status}).`,
+                false
+            );
+            return { id: serverId, ok: true, status: response.status };
+        } else {
+            const text = await response.text().catch(() => '');
+            console.warn(`[Skycastle Auto Renew] #${serverId} renewal failed (${response.status}):`, text);
+            showToast(`Renew #${serverId} failed (${response.status})`, true);
+            await sendDiscordLog(
+                'Skycastle Renewal Failed',
+                `Server **#${serverId}** failed with HTTP **${response.status}**.\n\`\`\`\n${text.slice(0, 500) || 'No response body'}\n\`\`\``,
+                true
+            );
+            return { id: serverId, ok: false, status: response.status, error: text };
+        }
+    }
+
+    async function renewAllServers(force = true) {
+        // Read available client-side cookies (HttpOnly cookies are sent automatically via credentials: 'include')
+        const cookies = document.cookie;
+        console.log('[Skycastle Auto Renew] Active cookies:', cookies ? 'present' : 'none visible to JS');
+
+        try {
+            const ids = await fetchRenewalIds();
+            if (ids.length === 0) {
+                console.log('[Skycastle Auto Renew] No server renewal IDs found.');
+                alert('Skycastle Auto Renew: No server renewal IDs found.');
+                return;
+            }
+
+            const results = [];
+            for (const id of ids) {
+                const res = await renewServerById(id, force);
+                if (res) results.push(res);
+            }
+
+            if (results.length > 0) {
+                const summary = results
+                    .map((r) => (r.ok ? `Server #${r.id}: Renewed (OK)` : `Server #${r.id}: Failed (${r.status})`))
+                    .join('\n');
+                alert(`Skycastle Auto Renew\n\n${summary}`);
+            }
+        } catch (err) {
+            console.error('[Skycastle Auto Renew] Error:', err);
+            showToast('Renew error (see console)', true);
+            await sendDiscordLog(
+                'Skycastle Renewal Error',
+                `An error occurred while renewing:\n\`\`\`\n${err?.message || String(err)}\n\`\`\``,
+                true
+            );
+            alert(`Skycastle Auto Renew Error:\n${err.message || err}`);
+        }
+    }
+
+    // Automatically fire whenever the website is visited, then repeat hourly if kept open
+    renewAllServers(true);
+    setInterval(() => renewAllServers(true), RENEW_COOLDOWN_MS);
+})();
