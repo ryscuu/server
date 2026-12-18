@@ -320,7 +320,6 @@
                 AFK_WEBHOOK_URL,
                 {
                     replaceKey: 'afk_status',
-                    autoDeleteMs: 15000,
                     accountHint: d.user_id ?? d.last_seen_afk ?? '',
                 }
             );
@@ -335,8 +334,17 @@
         }
     }
 
-    function hookAfkStartTrigger() {
+    async function clearAfkWebhookMessage() {
+        const prevId = localStorage.getItem('skycastle_webhook_msg_afk_status');
+        if (prevId) {
+            await deleteWebhookMessage(AFK_WEBHOOK_URL, prevId);
+            localStorage.removeItem('skycastle_webhook_msg_afk_status');
+        }
+    }
+
+    function hookAfkLifecycle() {
         const AFK_START_PATH = '/api/user/billingafk/start';
+        const AFK_STOP_PATH = '/api/user/billingafk/stop';
 
         const origFetch = window.fetch;
         window.fetch = async function (...args) {
@@ -345,6 +353,8 @@
                 const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
                 if (url.includes(AFK_START_PATH)) {
                     sniffAfkStatus();
+                } else if (url.includes(AFK_STOP_PATH)) {
+                    clearAfkWebhookMessage();
                 }
             } catch (_) {}
             return response;
@@ -352,14 +362,18 @@
 
         const origOpen = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-            if (typeof url === 'string' && url.includes(AFK_START_PATH)) {
-                this.addEventListener('loadend', () => sniffAfkStatus(), { once: true });
+            if (typeof url === 'string') {
+                if (url.includes(AFK_START_PATH)) {
+                    this.addEventListener('loadend', () => sniffAfkStatus(), { once: true });
+                } else if (url.includes(AFK_STOP_PATH)) {
+                    this.addEventListener('loadend', () => clearAfkWebhookMessage(), { once: true });
+                }
             }
             return origOpen.call(this, method, url, ...rest);
         };
     }
 
-    hookAfkStartTrigger();
+    hookAfkLifecycle();
 
     // Check 24-hour schedule on load, then check hourly while the tab stays open
     renewAllServers(false);
