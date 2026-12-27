@@ -373,6 +373,39 @@
         };
     }
 
+    function addOpenBrowserButton() {
+        if (document.getElementById('skycastle-open-browser-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'skycastle-open-browser-btn';
+        btn.type = 'button';
+        btn.textContent = 'Open in Browser';
+        Object.assign(btn.style, {
+            position: 'fixed',
+            bottom: '16px',
+            left: '16px',
+            zIndex: '999998',
+            padding: '8px 12px',
+            borderRadius: '8px',
+            border: 'none',
+            fontSize: '12px',
+            fontWeight: '600',
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+            color: '#fff',
+            backgroundColor: '#2563eb',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
+            cursor: 'pointer',
+            opacity: '0.9',
+        });
+
+        btn.addEventListener('click', () => {
+            window.open(window.location.href, '_blank', 'noopener,noreferrer');
+        });
+
+        document.body.appendChild(btn);
+    }
+
+    addOpenBrowserButton();
     hookAfkLifecycle();
 
     // Check 24-hour schedule on load, then check hourly while the tab stays open
